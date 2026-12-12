@@ -1,0 +1,41 @@
+# Homer benchmark: pandas' C-extension build and two test folders, the same steps
+# on both sides. github-bench uses GitHub's hosted runner with ccache and pip in
+# the Actions cache; homer-bench uses the Homer pool, where both live on disk.
+name: Homer Bench
+on:
+  push:
+    branches: ["homer-bench", "github-bench"]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build and test
+    runs-on: ${{ github.ref_name == 'github-bench' && 'ubuntu-latest' || 'ubuntu-homer' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: ${{ github.ref_name == 'github-bench' && 'pip' || '' }}
+          cache-dependency-path: pyproject.toml
+      - name: Install ccache
+        if: ${{ github.ref_name == 'github-bench' }}
+        run: sudo apt-get update && sudo apt-get install -y ccache
+      - name: Restore ccache from the Actions cache
+        if: ${{ github.ref_name == 'github-bench' }}
+        uses: hendrikmuhs/ccache-action@v1.2.22
+        with:
+          key: pandas
+          restore-keys: pandas
+          max-size: 2GB
+          evict-old-files: job
+      - name: Install build dependencies
+        run: python -m pip install meson[ninja] meson-python numpy cython versioneer[toml] python-dateutil "pytest>=8.3.4" pytest-xdist hypothesis
+      - name: Build pandas
+        run: python -m pip install --no-build-isolation -e . -Csetup-args="-Dbuildtype=release"
+      - name: ccache statistics
+        run: ccache -s
+      - name: Tests (io/json and frame)
+        run: python -m pytest pandas/tests/io/json pandas/tests/frame -n 4 -q -m "not slow and not network and not single_cpu"
